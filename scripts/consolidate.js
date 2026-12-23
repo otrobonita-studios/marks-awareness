@@ -2,17 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import { MAX_RAW_CHARS, MAX_TOPICS, selectTopics, topicPath, truncateRaw } from './lib.js';
 
 // Load environment variables
 dotenv.config();
 
-const geminiApiKey = process.env.GEMINI_API_KEY;
-if (!geminiApiKey) {
-  console.error("Error: GEMINI_API_KEY is not configured in the environment.");
-  process.exit(1);
-}
-
-const ai = new GoogleGenAI({ apiKey: geminiApiKey });
 const modelName = 'gemini-2.5-flash';
 
 // Directories
@@ -45,7 +39,7 @@ function getRawFiles() {
  * Read current content of a topic if it exists
  */
 function getExistingTopic(topicName) {
-  const filePath = path.join(topicsDir, `${topicName}.md`);
+  const filePath = topicPath(topicsDir, topicName);
   if (fs.existsSync(filePath)) {
     return fs.readFileSync(filePath, 'utf8');
   }
@@ -56,7 +50,7 @@ function getExistingTopic(topicName) {
  * Save or update a topic page
  */
 function saveTopic(topicName, content) {
-  const filePath = path.join(topicsDir, `${topicName}.md`);
+  const filePath = topicPath(topicsDir, topicName);
   fs.writeFileSync(filePath, content, 'utf8');
   console.log(`  Updated topic page: ${topicName}`);
 }
@@ -71,11 +65,24 @@ function saveDailySummary(date, content) {
 }
 
 /**
- * Run consolidation for a specific raw log file
+ * Text of a model reply. An empty reply is a failure, so it never overwrites a page.
  */
-async function consolidateFile(fileObj) {
+function replyText(response) {
+  const text = response.text?.trim();
+  if (!text) throw new Error('The model returned an empty reply.');
+  return text;
+}
+
+/**
+ * Run consolidation for a specific raw log file. Returns true if every step succeeded.
+ */
+async function consolidateFile(ai, fileObj) {
   console.log(`\nConsolidating raw logs for date: ${fileObj.date}...`);
-  const rawContent = fs.readFileSync(fileObj.path, 'utf8');
+  const fullContent = fs.readFileSync(fileObj.path, 'utf8');
+  const rawContent = truncateRaw(fullContent);
+  if (rawContent.length < fullContent.length) {
+    console.warn(`  Warning: the log has ${fullContent.length} characters. Only the first ${MAX_RAW_CHARS} are used.`);
+  }
   
   // 1. Ask Gemini to extract topics/concepts from the raw log
   const extractPrompt = `
@@ -98,7 +105,13 @@ List all key topics, concepts, or entities discussed or mentioned in this log th
       }
     });
 
-    const topics = JSON.parse(extractResponse.text);
+    const { accepted: topics, rejected, dropped } = selectTopics(JSON.parse(replyText(extractResponse)));
+    if (rejected.length > 0) {
+      console.warn(`  Warning: rejected invalid topic names: ${JSON.stringify(rejected).slice(0, 500)}`);
+    }
+    if (dropped.length > 0) {
+      console.warn(`  Warning: more than ${MAX_TOPICS} topics. Skipped: ${JSON.stringify(dropped).slice(0, 500)}`);
+    }
     console.log(`Detected topics: ${JSON.stringify(topics)}`);
 
     // 2. For each topic, merge new insights with existing topic content (if any)
@@ -132,7 +145,7 @@ Follow these rules:
         contents: mergePrompt
       });
 
-      saveTopic(topic, mergeResponse.text.trim());
+      saveTopic(topic, replyText(mergeResponse));
     }
 
     // 3. Generate a daily summary
@@ -153,28 +166,43 @@ Summarize:
       contents: summaryPrompt
     });
 
-    saveDailySummary(fileObj.date, summaryResponse.text.trim());
+    saveDailySummary(fileObj.date, replyText(summaryResponse));
+    return true;
 
   } catch (err) {
     console.error(`Failed to consolidate ${fileObj.date}:`, err);
+    return false;
   }
 }
 
 /**
- * Main execution function
+ * Consolidate every raw log. Returns how many succeeded and how many failed.
  */
-async function main() {
+export async function consolidate(ai) {
   const files = getRawFiles();
   if (files.length === 0) {
     console.log("No raw logs found to consolidate.");
-    return;
+    return { succeeded: 0, failed: 0 };
   }
   
   console.log(`Found ${files.length} raw log file(s). Starting consolidation...`);
+  let succeeded = 0;
   for (const file of files) {
-    await consolidateFile(file);
+    if (await consolidateFile(ai, file)) succeeded++;
   }
-  console.log("\nConsolidation complete!");
+  const failed = files.length - succeeded;
+  console.log(`\nConsolidation complete: ${succeeded} succeeded, ${failed} failed.`);
+  return { succeeded, failed };
+}
+
+async function main() {
+  const geminiApiKey = process.env.GEMINI_API_KEY;
+  if (!geminiApiKey) {
+    console.error("Error: GEMINI_API_KEY is not configured in the environment.");
+    process.exit(1);
+  }
+  const { failed } = await consolidate(new GoogleGenAI({ apiKey: geminiApiKey }));
+  if (failed > 0) process.exitCode = 1;
 }
 
 if (process.argv[1] && process.argv[1].endsWith('consolidate.js')) {

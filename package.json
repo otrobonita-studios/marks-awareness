@@ -1,16 +1,22 @@
 {
   "name": "marks-awareness",
-  "version": "1.0.0",
+  "version": "0.1.0",
+  "private": true,
   "description": "Short-Term Memory (Hippocampus) & Memory Consolidation (LLM Wiki) Demo for Mark Twain digital twin",
   "main": "scripts/consolidate.js",
+  "license": "Apache-2.0 AND CC-BY-NC-ND-4.0",
   "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
   "scripts": {
     "ingest": "node scripts/ingest.js",
     "consolidate": "node scripts/consolidate.js",
     "export": "node scripts/export.js",
     "simulate": "node scripts/simulate_day.js",
     "simulate:evolution": "node scripts/simulate_evolution.js",
-    "crawl": "node scripts/crawler.js"
+    "crawl": "node scripts/crawler.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@google/genai": "^2.6.0",

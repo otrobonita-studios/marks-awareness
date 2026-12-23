@@ -1,11 +1,19 @@
 import fs from 'fs';
 import path from 'path';
+import dotenv from 'dotenv';
+
+// Load environment variables
+dotenv.config();
 
 const topicsDir = path.join(process.cwd(), 'wiki', 'topics');
 const localExportDir = path.join(process.cwd(), 'wiki', 'export');
 
-// Target directory in the mark-twain workspace
-const twainRagDir = 'E:/development/mark-twain/rag/data-collection/TwainCorpus/marks-awareness';
+// Target directory in the mark-twain workspace. Optional, but it must exist when it is set.
+const twainRagDir = process.env.TWAIN_RAG_DIR;
+if (twainRagDir && !fs.existsSync(twainRagDir)) {
+  console.error(`Error: TWAIN_RAG_DIR does not exist: ${twainRagDir}`);
+  process.exit(1);
+}
 
 // Ensure local export directory exists
 if (!fs.existsSync(localExportDir)) {
@@ -29,13 +37,6 @@ function exportTopics() {
 
   const files = fs.readdirSync(topicsDir).filter(file => file.endsWith('.md') && file !== '.gitkeep');
   console.log(`Found ${files.length} topics to export.`);
-
-  // We will copy to both local export and mark-twain RAG if it exists
-  const hasTwainRag = fs.existsSync(path.dirname(twainRagDir));
-  if (hasTwainRag && !fs.existsSync(twainRagDir)) {
-    fs.mkdirSync(twainRagDir, { recursive: true });
-    console.log(`Created target RAG folder in mark-twain: ${twainRagDir}`);
-  }
 
   files.forEach(file => {
     const filePath = path.join(topicsDir, file);
@@ -62,18 +63,18 @@ function exportTopics() {
     fs.writeFileSync(path.join(localExportDir, textFileName), content, 'utf8');
     fs.writeFileSync(path.join(localExportDir, metaFileName), JSON.stringify(metadata, null, 2), 'utf8');
 
-    // Write to mark-twain if directory is available
-    if (hasTwainRag) {
+    // Write to mark-twain if a target is configured
+    if (twainRagDir) {
       fs.writeFileSync(path.join(twainRagDir, textFileName), content, 'utf8');
       fs.writeFileSync(path.join(twainRagDir, metaFileName), JSON.stringify(metadata, null, 2), 'utf8');
     }
   });
 
   console.log(`Export completed successfully! Saved ${files.length} items to local wiki/export.`);
-  if (hasTwainRag) {
+  if (twainRagDir) {
     console.log(`Copied ${files.length} items directly to mark-twain RAG under ${twainRagDir}.`);
   } else {
-    console.log(`Note: mark-twain RAG directory not found. Consolidated wiki is ready for manual copy.`);
+    console.log(`TWAIN_RAG_DIR not set; skipping RAG export.`);
   }
 }
 
